@@ -1,0 +1,895 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="在浏览器中批量编辑 Glyphs 和 TTF 的字体名称、版权与版本，按文件名自动命名；字体文件不上传。">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>字录 · Glyphs / TTF 批次编辑器</title>
+<style>
+:root{color-scheme:light;--ink:#1b302c;--green:#08624e;--muted:#52625c;--line:#d9e1dc;--paper:#f6f7f4;--error:#903a23}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:780px;margin:auto;padding:clamp(16px,4vw,32px) clamp(12px,4vw,28px)}
+header,.row,.foot,.bar,.section-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.row,.foot,.section-title{justify-content:space-between}header{margin:0 2px 14px}
+h1,h2,p{margin:0}h1{font-size:1.65rem;letter-spacing:-.04em}h1 span{margin-left:8px;color:var(--muted);font-size:.95rem;font-weight:500;letter-spacing:0}
+h2{font-size:1.06rem}.note,small,.offline{color:var(--muted);font-size:.84rem;font-weight:400}
+.offline::before{content:"";display:inline-block;width:6px;height:6px;margin:0 6px 2px 0;border-radius:50%;background:var(--green)}
+fieldset{min-width:0;border:0;padding:0;margin:0}
+#controls{border:1px solid var(--line);border-radius:14px;background:white;padding:clamp(14px,3.5vw,24px)}
+#drop{padding:14px 16px;border:1px dashed #97aea1;border-radius:9px;background:#f3f7f3}
+#drop.over{outline:3px solid var(--green)}
+button{border:1px solid #b9c7bf;border-radius:7px;background:white;color:var(--ink);padding:8px 14px;font:inherit;font-size:.9rem;font-weight:600;cursor:pointer}
+.primary{background:var(--green);border-color:var(--green);color:white}.lite{background:none;border-color:transparent;color:var(--muted);padding:5px 8px;font-size:.84rem}
+button:hover:not(:disabled){border-color:var(--green)}button:disabled{opacity:.48;cursor:not-allowed}
+:focus-visible{outline:3px solid #397baf;outline-offset:2px}
+.section-title{margin:20px 0 10px;gap:4px 10px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
+.basics{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);align-items:start}.span{grid-column:1/-1}
+label,legend{display:block;font-size:.9rem;font-weight:600}legend{padding:0}
+input,textarea,select{display:block;width:100%;min-width:0;margin-top:4px;padding:8px 10px;border:1px solid #b9c7bf;border-radius:6px;background:white;color:var(--ink);font:inherit;font-size:1rem;font-weight:400}
+textarea{resize:vertical;min-height:52px}.pair{display:flex;align-items:center;gap:6px}.pair input{flex:1}
+summary{cursor:pointer;font-weight:600}summary::marker{color:#61776a;font-size:.8em}summary small{margin-left:8px}
+.fold{border-top:1px solid var(--line);margin-top:12px}.fold>summary{padding:10px 0;font-size:.92rem}
+.fold[open]>.grid,.fold[open]>#rows{padding-bottom:6px}
+.file,.preview{padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.file:last-child,.preview:last-child{border:0}.preview summary small{display:block;margin-left:16px}
+.preview label{margin:6px 0}.file span{flex:1;min-width:0}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;font-size:.88rem;margin:6px 0}
+dt{color:var(--muted)}dd{margin:0}.error,.warning{color:var(--error)}#issues{background:#fff5ec;border-radius:6px;padding:8px 12px;margin:8px 0;overflow-wrap:anywhere;font-size:.88rem}
+#otherMessages{white-space:pre-line}#otherIssues{margin-top:4px}
+.foot{border-top:1px solid var(--line);padding-top:12px}.bar{margin-left:auto}
+#io:not(:empty),#done:not(:empty){margin-top:8px;overflow-wrap:anywhere}#download{color:var(--green);font-weight:600}
+.help{margin:12px 2px;font-size:.85rem;color:var(--muted)}.help summary{font-weight:500}.help p{margin:6px 0}
+@media(max-width:580px){.grid{grid-template-columns:minmax(0,1fr)}.pair{max-width:230px}}
+</style>
+</head>
+<body><main>
+<header><h1>字录<span>字体批处理</span></h1><span class="offline">字体不上传</span></header>
+<fieldset id="controls" aria-label="字体批处理">
+<div id="drop" class="row"><div><strong>拖入字体文件</strong><p class="note" id="summary" role="status">.glyphs 和 .ttf，可多选</p></div>
+<input type="file" id="files" multiple accept=".ttf,.glyphs" hidden><button type="button" id="add">添加文件</button></div>
+<p class="note" id="io" role="status"></p>
+<details class="fold" id="fileList" hidden><summary>文件清单</summary><div id="inventory"></div></details>
+<section aria-labelledby="batchTitle"><div class="section-title"><h2 id="batchTitle">批次信息</h2><small>整批共用，留空保留原值</small></div>
+<div class="grid basics">
+<label>版权声明<textarea id="copyright" rows="2" placeholder="例如：© 2026 山岚字体工作室"></textarea></label>
+<fieldset><legend>版本号</legend><div class="pair"><input type="number" id="major" aria-label="主版本号" min="0" max="32767" placeholder="主版本"><span aria-hidden="true">.</span><input type="number" id="minor" aria-label="次版本号" min="0" max="999" placeholder="次版本"></div></fieldset>
+</div>
+<details class="fold" id="moreSettings"><summary>更多设置<small id="moreState">许可、日期与描述等</small></summary>
+<div class="grid">
+<label>商标<textarea id="trademark" rows="2"></textarea></label>
+<label>许可网址<input type="url" id="url" placeholder="https://"></label>
+<label class="span">许可文字<textarea id="license" rows="2"></textarea></label>
+<label>嵌入权限<select id="embed"><option value="">保留原设置</option><option value="0">可安装嵌入</option><option value="2">受限嵌入</option><option value="4">仅预览与打印</option><option value="8">允许编辑文档</option></select></label>
+<label>仅位图嵌入<select id="bitmap"><option value="">保留原设置</option><option value="yes">是</option><option value="no">否</option></select></label>
+<label>允许子集化<select id="subset"><option value="">保留原设置</option><option value="yes">是</option><option value="no">否</option></select></label>
+<label>创建时间 <small>（本地时间）</small><input type="datetime-local" step="1" id="date"></label>
+<label>版本文字<input type="text" id="versionText" placeholder="例如：Version 5.010"></label>
+<label>描述<textarea id="description" rows="2"></textarea></label></div>
+</details></section>
+<details class="fold" id="namePreview" hidden><summary>文件名自动命名<small id="previewState"></small></summary><div id="rows"></div></details>
+<div id="issues" class="error" hidden><p id="problems" role="status"></p><details id="otherIssues" hidden><summary id="otherCount"></summary><p id="otherMessages"></p></details></div>
+<div class="foot"><small>不会覆盖原文件</small><div class="bar"><button type="button" id="clear" class="lite" hidden>新建批次</button><button type="button" class="primary" id="export" disabled>导出 ZIP</button></div></div>
+</fieldset>
+<p id="done" role="status"></p><a id="download" hidden>保存本批 ZIP</a>
+<details class="help"><summary>使用说明</summary>
+<p>打开网页即可使用，无需登录。字体与批次信息只在当前浏览器里处理；关闭页面后不会保存。也可以<a href="" download="font-batch-editor.html">保存离线版</a>，以后双击打开。</p>
+<p><b>添加：</b>可分次添加 Glyphs 2/3 单文件和现有静态 TTF。每个文件不超过 128 MiB；不支持 .glyphspackage、可变 TTF、TTC 或已签名 TTF。</p>
+<p><b>填写：</b>批次文字会替换对应字段的各语言版本。主版本填 5、次版本填 10，会生成「Version 5.010」；需要自定义时可在「更多设置」填写版本文字。</p>
+<p><b>命名：</b>例如「山岚黑体-Bold.ttf」→ 家族「山岚黑体」、样式 Bold、完整名「山岚黑体-Bold」。无法识别样式后缀时，整个文件名（不含扩展名）作为家族名和完整名，样式参考实例或原字体。PostScript 名自动生成；中文、空格或超长名称会转换为合法的 ASCII 名。</p>
+<p>可写的各语言名称同步更新。Mac Roman 无法表示新名称时改用 Unicode 记录；不支持的旧编码保留原文。等宽与否仍以字体数据为准。</p>
+<p><b>源文件：</b>多实例 Glyphs 分别使用已配对的 TTF 文件名、实例导出名，或「源文件家族-实例样式」，不会把所有字重改成同一个名字。只有明确对应单个字样、单个母版并带样式后缀时，才同步母版名。</p>
+<p><b>导出：</b>ZIP 中的 Glyphs/ 和 TTF/ 分别存放新文件。不会重新编译字形或改动颜色标签。仅处理自制或获准修改的字体。</p>
+</details>
+</main><script>
+"use strict";
+const $ = id => document.getElementById(id);
+const MAX_FILE = 128 * 1024 * 1024;
+const fail = message => { throw new Error(message); };
+const view = b => new DataView(b.buffer, b.byteOffset, b.byteLength);
+const align4 = n => Math.ceil(n / 4) * 4;
+const tagAt = (b, i) => String.fromCharCode(...b.subarray(i,i+4));
+const text16 = new TextDecoder("utf-16be", {fatal:true, ignoreBOM:true});
+const macDecoder = new TextDecoder("macintosh");
+const macEncode = new Map(Array.from({length:256}, (_,i) => [macDecoder.decode(Uint8Array.of(i)),i]));
+function readFont(bytes) {
+  if (bytes.length > MAX_FILE) fail("文件超过 128 MiB，未载入。");
+  if (bytes.length < 12) fail("文件过短，不是完整的 TTF。");
+  const d=view(bytes), scaler=d.getUint32(0), magic=tagAt(bytes,0);
+  if (magic==="ttcf") fail("这是 TTC 字体集合，请选择单个 TTF 文件。");
+  if (scaler!==0x10000 && magic!=="true") fail("不支持此格式，请选择含 TrueType 轮廓的 TTF 文件。");
+  const n=d.getUint16(4), dirEnd=12+16*n, tables=new Map();
+  if (!n || n>4095 || dirEnd>bytes.length) fail("字体表目录不完整。");
+  for (let i=12;i<dirEnd;i+=16) {
+    const tag=tagAt(bytes,i), start=d.getUint32(i+8), len=d.getUint32(i+12);
+    if (tables.has(tag) || start<dirEnd || start+len>bytes.length) fail("字体表目录存在重复或越界的记录。");
+    tables.set(tag,{tag,start,data:bytes.subarray(start,start+len)});
+  }
+  const ordered=[...tables.values()].sort((a,b)=>a.start-b.start);
+  let end=dirEnd;
+  for (const t of ordered.filter(t=>t.data.length)) {
+    if (t.start<end) fail("字体表发生重叠，无法安全导出。");
+    end=t.start+t.data.length;
+  }
+  for (const tag of ["head","name","glyf","loca"]) if (!tables.has(tag)) fail("缺少必要的字体表："+tag);
+  const head=tables.get("head").data, sig=tables.get("DSIG")?.data;
+  if (head.length<54 || view(head).getUint32(12)!==0x5f0f3cf5) fail("head 表无效。");
+  if (sig && !(sig.length===8 && view(sig).getUint32(0)===1 && view(sig).getUint16(4)===0)) {
+    fail("字体含数字签名表。修改会使签名失效，请使用未签名的源字体。");
+  }
+  const data=tables.get("name").data, nd=view(data);
+  if (data.length<6) fail("名称表不完整。");
+  const format=nd.getUint16(0), count=nd.getUint16(2), storage=nd.getUint16(4);
+  let p=6+count*12;
+  if (format>1 || p>storage || storage>data.length) fail("名称表的格式或边界无效。");
+  function sliceAt(at) {
+    const len=nd.getUint16(at), offset=nd.getUint16(at+2);
+    if (storage+offset+len>data.length) fail("名称字符串超出表边界。");
+    return data.subarray(storage+offset,storage+offset+len);
+  }
+  const records=[], tags=[];
+  if (format===1) {
+    if (p+2>storage) fail("语言标签表不完整。");
+    const size=nd.getUint16(p); p+=2;
+    if (p+4*size>storage) fail("语言标签表越界。");
+    for (let i=0;i<size;i++) tags.push(sliceAt(p+4*i));
+  }
+  for (let i=6;i<6+count*12;i+=12) {
+    records.push({platform:nd.getUint16(i),enc:nd.getUint16(i+2),lang:nd.getUint16(i+4),
+      id:nd.getUint16(i+6),data:sliceAt(i+8)});
+  }
+  return {scaler,ordered,format,records,tags};
+}
+
+function codec(r) {
+  if (r.platform===0 || (r.platform===3 && [0,1,10].includes(r.enc))) return "unicode";
+  // Some Macintosh language IDs override the script's nominal encoding.
+  if (r.platform===1 && r.enc===0 && r.lang<=9) return "mac";
+  return null;
+}
+function decode(data,encoding) {
+  if (!encoding) return null;
+  try { return (encoding==="mac"?macDecoder:text16).decode(data); }
+  catch (err) { if (err instanceof TypeError) return null; throw err; }
+}
+function encode(s,encoding) {
+  if (encoding==="mac") {
+    const chars=Array.from(s,ch=>macEncode.get(ch));
+    return chars.includes(undefined)?null:new Uint8Array(chars);
+  }
+  const bytes=new Uint8Array(s.length*2), d=view(bytes);
+  for (let i=0;i<s.length;i++) d.setUint16(2*i,s.charCodeAt(i));
+  return bytes;
+}
+function buildName(font,plan) {
+  const records=font.records.filter(r=>!plan.omit?.has(r)).map(r=>({...r,data:plan.edits.get(r) ?? r.data})).concat(plan.extra);
+  records.sort((a,b)=>a.platform-b.platform || a.enc-b.enc || a.lang-b.lang || a.id-b.id);
+  const storage=6+12*records.length+(font.format===1?2+4*font.tags.length:0);
+  if (storage>65535) fail("名称记录太多，无法用 TTF 格式保存。");
+  const chunks=[], offsets=new Map(); let size=0;
+  function store(data) {
+    // Keep references to shared source strings shared after repacking.
+    const key=data.buffer===font.ordered[0].data.buffer ? data.byteOffset+":"+data.length : data;
+    if (offsets.has(key)) return offsets.get(key);
+    if (size>65535 || data.length>65535) fail("名称表超出 TTF 的偏移限制，请缩短文字。");
+    const offset=size; offsets.set(key,offset); chunks.push(data); size+=data.length; return offset;
+  }
+  const names=records.map(r=>store(r.data)), tags=font.tags.map(store);
+  const out=new Uint8Array(storage+size), d=view(out);
+  d.setUint16(0,font.format); d.setUint16(2,records.length); d.setUint16(4,storage);
+  let p=6;
+  records.forEach((r,i)=>{
+    for (const v of [r.platform,r.enc,r.lang,r.id,r.data.length,names[i]]) { d.setUint16(p,v); p+=2; }
+  });
+  if (font.format===1) {
+    d.setUint16(p,tags.length); p+=2;
+    tags.forEach((off,i)=>{ d.setUint16(p,font.tags[i].length); d.setUint16(p+2,off); p+=4; });
+  }
+  for (const chunk of chunks) { out.set(chunk,p); p+=chunk.length; }
+  return out;
+}
+function checksum(d,start,end) {
+  let sum=0;
+  for (let i=start;i<end;i+=4) sum=(sum+d.getUint32(i))>>>0;
+  return sum;
+}
+function exportFont(font,plan) {
+  const name=buildName(font,plan), n=font.ordered.length, dirEnd=12+16*n;
+  let size=dirEnd;
+  const tables=font.ordered.map(t=>{
+    const data=t.tag==="name"?name:plan.tableData?.get(t.tag)??t.data, offset=size;
+    size+=align4(data.length); return {tag:t.tag,offset,data};
+  });
+  const out=new Uint8Array(size), d=view(out), power=Math.floor(Math.log2(n));
+  d.setUint32(0,font.scaler); d.setUint16(4,n); d.setUint16(6,16*2**power);
+  d.setUint16(8,power); d.setUint16(10,16*n-16*2**power);
+  let dir=12, sum=0, headAt;
+  tables.sort((a,b)=>a.tag<b.tag?-1:a.tag>b.tag?1:0);
+  for (const t of tables) {
+    out.set(t.data,t.offset);
+    if (t.tag==="head") { headAt=t.offset+8; d.setUint32(headAt,0); }
+    const c=checksum(d,t.offset,t.offset+align4(t.data.length));
+    for (let j=0;j<4;j++) out[dir+j]=t.tag.charCodeAt(j);
+    d.setUint32(dir+4,c); d.setUint32(dir+8,t.offset); d.setUint32(dir+12,t.data.length);
+    dir+=16; sum=(sum+c)>>>0;
+  }
+  // The head table's directory checksum uses checkSumAdjustment = 0.
+  d.setUint32(headAt,(0xb1b0afba-sum-checksum(d,0,dirEnd))>>>0);
+  return out;
+}
+
+const stem=s=>s.replace(/\.(glyphs|ttf|otf)$/i,"");
+const norm=s=>String(s??"").normalize("NFKC").toLowerCase().replace(/[\s._\u2010-\u2014-]+/g,"");
+const WEIGHTS=[[100,"Thin","Hairline","极细"],[200,"ExtraLight","UltraLight","特细"],[300,"Light","细体"],
+  [400,"Regular","Normal","Roman","常规","正常"],[500,"Medium","中等"],[600,"SemiBold","DemiBold","Demi","半粗"],
+  [700,"Bold","粗体"],[800,"ExtraBold","UltraBold","特粗"],[900,"Black","Heavy","极粗"]];
+const WIDTHS=[[1,"UltraCondensed"],[2,"ExtraCondensed"],[3,"Condensed","Narrow","窄体"],[4,"SemiCondensed"],
+  [5,"Normal"],[6,"SemiExpanded"],[7,"Expanded","Extended","宽体"],[8,"ExtraExpanded"],[9,"UltraExpanded"]];
+const GLYPHS_WIDTHS=["","Ultra Condensed","Extra Condensed","Condensed","SemiCondensed","Medium (normal)","Semi Expanded","Expanded","Extra Expanded","Ultra Expanded"];
+function classValue(v,list,max) {
+  if(v==null||v==="")return null;
+  const n=Number(v);
+  if(Number.isInteger(n)&&n>=1&&n<=max)return n;
+  return list.find(x=>x.slice(1).some(alias=>norm(alias)===norm(v)))?.[0]??null;
+}
+const weightValue=v=>classValue(v,WEIGHTS,1000);
+const widthValue=v=>norm(v)==="medium(normal)"?5:classValue(v,WIDTHS,9);
+const words=s=>String(s||"").replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[-_.]+/g," ").trim().split(/\s+/).filter(Boolean);
+const tokens=[];
+for(const [v,label,...aliases] of WEIGHTS)for(const a of [label,...aliases])tokens.push([norm(a),"weight",v,label]);
+for(const [v,label,...aliases] of WIDTHS.filter(x=>x[0]!==5))for(const a of [label,...aliases])tokens.push([norm(a),"width",v,label]);
+for(const [a,kind,v,label] of [["italic","slant","Italic","Italic"],["斜体","slant","Italic","Italic"],["oblique","slant","Oblique","Oblique"],
+  ["inclined","slant","Oblique","Oblique"],["book","other","Book","Book"],["display","other","Display","Display"],
+  ["text","other","Text","Text"],["poster","other","Poster","Poster"],["caption","other","Caption","Caption"]])tokens.push([a,kind,v,label]);
+tokens.sort((a,b)=>b[0].length-a[0].length);
+function traits(style) {
+  const result={other:[],labels:[],unknown:[]};let s=norm(style);
+  while(s.length){
+    const number=s.match(/^(1000|[1-9]\d{1,2})(?=\D|$)/);
+    const t=number?[number[1],"weight",Number(number[1]),WEIGHTS.find(x=>x[0]===Number(number[1]))?.[1]||number[1]]:tokens.find(x=>s.startsWith(x[0]));
+    if(!t){result.unknown.push(s[0]);s=s.slice(1);continue;}
+    if(t[1]==="other")result.other.push(t[2]);else{
+      if(result[t[1]]!==undefined)result.repeated=true;
+      result[t[1]]=t[2];
+    }
+    result.labels.push(t[3]);s=s.slice(t[0].length);
+  }
+  return result;
+}
+function fileNames(filename) {
+  const base=stem(filename);
+  // Slice the original text: comparisons may ignore punctuation and case, display names must not.
+  const sep=/[\s_.\u2010-\u2014-]/,han=/\p{Script=Han}/u;
+  for(let i=1;i<base.length;i++){
+    const a=base[i-1],b=base[i];
+    if(sep.test(b))continue;
+    const latinBreak=/[A-Z]/.test(b)&&(/[a-z0-9]/.test(a)||/[A-Z]/.test(a)&&/[a-z]/.test(base.charAt(i+1)));
+    const hanBreak=han.test(a)&&/[A-Za-z]/.test(b)||han.test(b)&&tokens.some(t=>t[0].startsWith(b));
+    if(!sep.test(a)&&!latinBreak&&!hanBreak)continue;
+    const tail=traits(base.slice(i));
+    if(tail.unknown.length||tail.repeated||!tail.labels.length)continue;
+    const family=base.slice(0,i).replace(/[\s_.\u2010-\u2014-]+$/,"");
+    if(family.trim())return {family,style:tail.labels.join(" "),base};
+  }
+  return {family:base,style:"",base};
+}
+function styleKey(s){const t=traits(s);return !t.unknown.length&&t.labels.length?norm(t.labels.join("")):norm(s);}
+function rankedMatch(file,candidates) {
+  const info=file.info,fn=fileNames(file.file.name),base=norm(fn.base);
+  let best=0,matches=[];
+  for(const c of candidates){
+    const sameFamily=norm(fn.family)===norm(c.names.family);
+    let score=0;
+    if(fn.base===c.names.base)score=110;
+    else if(base===norm(c.names.base))score=105;
+    else if(sameFamily&&styleKey(fn.style||info.style||"Regular")===styleKey(c.names.style||c.style))score=100;
+    else if(c.file&&base===norm(stem(c.file)))score=90;
+    else if((c.ps&&base===norm(c.ps))||base===norm(c.family)+norm(c.style))score=85;
+    else if(!fn.style&&norm(info.family)===norm(c.family)&&styleKey(info.style)===styleKey(c.style))score=70;
+    else if(!fn.style&&c.ps&&norm(info.ps)===norm(c.ps))score=65;
+    if(!score)continue;
+    if(score>best){best=score;matches=[c];}else if(score===best)matches.push(c);
+  }
+  return matches;
+}
+const validPS=s=>typeof s==="string"&&/^[!-~]{1,63}$/.test(s)&&!/[[\](){}<>/%]/.test(s);
+function filenamePS(base) {
+  if(validPS(base))return base;
+  const raw=base.normalize("NFC");
+  const ascii=Array.from(raw,ch=>validPS(ch)?ch:ch.codePointAt(0)>127?"u"+ch.codePointAt(0).toString(16).toUpperCase():"-").join("");
+  const suffix=crc32(utf8.encode(raw)).toString(16).padStart(8,"0");
+  return (ascii.slice(0,54).replace(/-+$/,"")||"Font")+"-"+suffix;
+}
+function modelFor(c,entry) {
+  const f=entry?.info||{},fn=entry?fileNames(entry.file.name):c.names;
+  const family=fn.family,full=fn.base;
+  const styleHint=fn.style||c?.names.style;
+  let style=styleHint||c?.style||f.style||"Regular";
+  if(!c&&!fn.style&&(!f.style||/^(regular|normal|roman)$/i.test(f.style))){
+    const w=WEIGHTS.find(x=>x[0]===f.weight)?.[1]||(f.weight?String(f.weight):"");
+    const built=[f.width!==5?WIDTHS.find(x=>x[0]===f.width)?.[1]:"",f.weight!==400?w:"",f.slant!=="Plain"?f.slant:""].filter(Boolean);
+    if(built.length)style=built.join(" ");
+  }
+  const t=traits(style);
+  const weight=(styleHint?t.weight:null)??c?.weight??(c?t.weight:null)??f.weight??t.weight??400;
+  const width=(styleHint?t.width:null)??c?.width??(c?t.width:null)??f.width??t.width??5;
+  const slant=t.slant||(!styleHint&&(c?.italic?"Italic":f.slant))||"Plain";
+  const rest=style.replace(/(?:italic|oblique|inclined|斜体)/ig," ").replace(/[-_]+/g," ").replace(/\s+/g," ").trim();
+  const boldLink=!!((!styleHint&&c?.bold)||t.weight===700&&weight===700);
+  const cleaned=(boldLink?rest.replace(/Bold|粗体|700/ig," "):rest).replace(/\b(?:regular|normal|roman)\b|常规|正常/ig," ").replace(/\s+/g," ").trim();
+  const link=!styleHint&&c?.link;
+  const base=link&&!/^regular$/i.test(link)?link:cleaned;
+  const linkBase=link||((boldLink||slant!=="Plain")?(base||"Regular"):"");
+  const group=[family,base].filter(Boolean).join(" ");
+  const legacy=[boldLink?"Bold":"",slant!=="Plain"?"Italic":""].filter(Boolean).join(" ")||"Regular";
+  const ps=filenamePS(full);
+  const mono=c?.mono!==undefined?String(c.mono)==="1":f.mono;
+  const other=[...t.other,t.unknown.length?words(style).filter(w=>traits(w).unknown.length).join(" "):""].filter(Boolean).join(" ");
+  return {family,style,ps,full,weight,width,slant,group,legacy,linkBold:boldLink,linkBase,mono,
+    other,wwsFamily:other?family+" "+other:family,wwsStyle:other?t.labels.filter(x=>!t.other.includes(x)).join(" ")||"Regular":style};
+}
+function embeddingChanged(t){return [t.embed,t.subset,t.bitmap].some(x=>x!==""&&x!=null);}
+function embedding(old,t) {
+  let bits=old;
+  if(t.embed!==""&&t.embed!=null)bits=(bits&~14)|Number(t.embed);
+  if(t.subset!==""&&t.subset!=null)bits=(bits&~256)|(t.subset==="no"?256:0);
+  if(t.bitmap!==""&&t.bitmap!=null)bits=(bits&~512)|(t.bitmap==="yes"?512:0);
+  return bits;
+}
+function checkText(s,label) {
+  if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(s)||/[\uD800-\uDFFF]/u.test(s))fail(label+" 含无效字符。");
+  if(s.length>32767)fail(label+" 太长，超过 TTF 名称表限制。");
+}
+
+// Only retain nodes needed for Font Info. Outlines, kerning and feature code stay verbatim.
+const gRootKeys=new Set([".formatVersion","familyName","fontMaster","instances","properties","customParameters",
+  "date","versionMajor","versionMinor","copyright"]);
+function parseGlyphs(text) {
+  let at=0;
+  const space=/\s+/y, bare=/[^\s{}()=;,<>"\\]+/y, quoteEnd=/["\\]/g, structural=/[{}()"<>/]/g;
+  const syntax=()=>fail("Glyphs 源文件结构无效（字符 "+at+"）。");
+  function ws() {
+    while (at<text.length) {
+      space.lastIndex=at;
+      if (space.exec(text)) {at=space.lastIndex;continue;}
+      if (text.startsWith("//",at)) {const p=text.indexOf("\n",at+2);at=p<0?text.length:p+1;continue;}
+      if (text.startsWith("/*",at)) {const p=text.indexOf("*/",at+2);if(p<0)syntax();at=p+2;continue;}
+      break;
+    }
+  }
+  function endQuote() {
+    quoteEnd.lastIndex=++at;
+    for (let m;(m=quoteEnd.exec(text));) {
+      if(m[0]==='"'){at=quoteEnd.lastIndex;return;}
+      quoteEnd.lastIndex++;
+    }
+    syntax();
+  }
+  function atom() {
+    const start=at;
+    if(text[at]==='"'){
+      endQuote();
+      return text.slice(start+1,at-1).replace(/\\(U[\da-fA-F]{4}|[0-7]{1,3}|[\s\S])/g,(_,s)=>{
+        if(s.length===5&&s[0]==="U")return String.fromCharCode(parseInt(s.slice(1),16));
+        if(/^[0-7]/.test(s))return String.fromCharCode(parseInt(s,8));
+        return ({a:"\x07",b:"\b",e:"\x1b",f:"\f",n:"\n",r:"\r",t:"\t",v:"\v","\n":""})[s]??s;
+      });
+    }
+    bare.lastIndex=at;const m=bare.exec(text);if(!m)syntax();at=bare.lastIndex;return m[0];
+  }
+  function opaque() {
+    const stack=[], start=at, first=text[at];
+    if(first==='"')endQuote();
+    else if(first==="<"){at=text.indexOf(">",at+1)+1;if(!at)syntax();}
+    else if(first!=="(" && first!=="{")atom();
+    else {
+      stack.push(first==="("?")":"}");at++;
+      while(stack.length){
+        structural.lastIndex=at;const m=structural.exec(text);if(!m)syntax();
+        at=m.index;const c=m[0];
+        if(c==='"'){endQuote();continue;}
+        if(c==="/" && (text[at+1]==="/"||text[at+1]==="*")){ws();continue;}
+        if(c==="<"){at=text.indexOf(">",at+1)+1;if(!at)syntax();continue;}
+        if(c==="{"||c==="(")stack.push(c==="{"?"}":")");
+        if((c==="}"||c===")") && stack.pop()!==c)syntax();
+        at++;
+      }
+    }
+    return {start,end:at,kind:"raw"};
+  }
+  function node(depth) {
+    if(depth>100)fail("Glyphs 元数据嵌套过深。");
+    const start=at,c=text[at];let value,kind,trailing=false;
+    if(c==="{"){
+      kind="dict";value=new Map();at++;ws();
+      while(text[at]!=="}"){
+        const k=atom();ws();if(text[at++]!=="=")syntax();ws();
+        if(value.has(k))fail("Glyphs 字典含重复键："+k);
+        value.set(k,depth===0&&!gRootKeys.has(k)?opaque():node(depth+1));
+        ws();if(text[at++]!==";")syntax();ws();
+      }
+      at++;
+    }else if(c==="("){
+      kind="array";value=[];at++;ws();
+      while(text[at]!==")"){
+        value.push(node(depth+1));ws();trailing=text[at]===",";
+        if(!trailing && text[at]!==")")syntax();if(trailing){at++;ws();}
+      }
+      at++;
+    }else if(c==="<")return opaque();
+    else {kind="scalar";value=atom();}
+    return {start,end:at,kind,value,trailing};
+  }
+  ws();const root=node(0);ws();if(at!==text.length||root.kind!=="dict")syntax();
+  return {text,root};
+}
+const gKey=(n,k)=>n?.kind==="dict"?n.value.get(k):undefined;
+const gVal=(n,k)=>gKey(n,k)?.kind==="scalar"?gKey(n,k).value:undefined;
+function gItems(n,k) {
+  const a=gKey(n,k);if(!a)return [];
+  if(a.kind!=="array")fail("Glyphs 的 "+k+" 不是列表。");
+  return a.value;
+}
+function gPack(v) {
+  if(Array.isArray(v))return {kind:"array",value:v.map(gPack)};
+  if(typeof v==="object")return {kind:"dict",value:new Map(Object.entries(v).map(([k,x])=>[k,gPack(x)]))};
+  return {kind:"scalar",value:v};
+}
+function gSet(n,k,v) {
+  if(n.kind!=="dict")fail("无法修改非字典类型的 Glyphs 字段。");
+  const old=gKey(n,k);if(old?.kind==="scalar"&&String(old.value)===String(v))return old;
+  const next=gPack(v);
+  if(old?.start!==undefined)Object.assign(next,{start:old.start,end:old.end,replace:true});
+  n.value.set(k,next);return next;
+}
+function gAdd(n,k,value) {
+  let list=gKey(n,k);if(!list)list=gSet(n,k,[]);
+  if(list.kind!=="array")fail("Glyphs 的 "+k+" 不是列表。");
+  const item=gPack(value);list.value.push(item);return item;
+}
+function gSerial(n) {
+  if(n.kind==="dict")return "{\n"+[...n.value].map(([k,v])=>k+" = "+gSerial(v)+";").join("\n")+"\n}";
+  if(n.kind==="array")return "("+n.value.map(gSerial).join(", ")+")";
+  if(n.kind!=="scalar")fail("无法重写未解析的源文件数据。");
+  if(typeof n.value==="number")return String(n.value);
+  return '"'+String(n.value).replace(/[\\"\n\r\t]/g,c=>({"\\":"\\\\",'"':'\\"',"\n":"\\n","\r":"\\r","\t":"\\t"})[c])+'"';
+}
+function emitGlyphs(doc) {
+  const patches=[];
+  function walk(n) {
+    if(n.replace){patches.push([n.start,n.end,gSerial(n)]);return;}
+    if(!["dict","array"].includes(n.kind))return;
+    const dict=n.kind==="dict", add=[];
+    for(const [k,v] of n.value.entries()){
+      if(v.start===undefined)add.push(dict?k+" = "+gSerial(v)+";":gSerial(v));else walk(v);
+    }
+    if(add.length){
+      const comma=!dict&&n.value.length>add.length&&!n.trailing?",":"";
+      patches.push([n.end-1,n.end-1,comma+"\n"+add.join(dict?"\n":",\n")+"\n"]);
+    }
+  }
+  walk(doc.root);patches.sort((a,b)=>a[0]-b[0]);let pos=0;const out=[];
+  for(const [a,b,v] of patches){out.push(doc.text.slice(pos,a),v);pos=b;}
+  out.push(doc.text.slice(pos));return out.join("");
+}
+const gParams=(o,k)=>gItems(o,"customParameters").filter(p=>gVal(p,"name")===k && gVal(p,"disabled")!="1");
+const gProps=(o,k)=>gItems(o,"properties").filter(p=>gVal(p,"key")===k);
+function gParam(o,k) {const p=gParams(o,k);return p.length?gVal(p[p.length-1],"value"):undefined;}
+function gProp(o,k) {
+  const p=gProps(o,k)[0];if(!p)return undefined;
+  return gVal(p,"value")??gVal(gItems(p,"values").find(x=>["dflt","ENG"].includes(gVal(x,"language"))),"value");
+}
+function setParam(o,k,value,create=true) {
+  const params=gParams(o,k);
+  if(!params.length&&create)gAdd(o,"customParameters",{name:k,value});
+  for(const p of params)gSet(p,"value",value);
+}
+function setProp(o,k,value,localized,all,create=true) {
+  const props=gProps(o,k);
+  if(!props.length&&create)gAdd(o,"properties",localized?{key:k,values:[{language:"dflt",value}]}:{key:k,value});
+  for(const p of props){
+    if(gKey(p,"values")){
+      const vals=gItems(p,"values");
+      for(const v of vals)if(all||["dflt","ENG"].includes(gVal(v,"language")))gSet(v,"value",value);
+      if(!vals.some(v=>gVal(v,"language")==="dflt"))gAdd(p,"values",{language:"dflt",value});
+    }else gSet(p,"value",value);
+  }
+}
+function sourceInfo(doc,file) {
+  const root=doc.root, format=Number(gVal(root,".formatVersion")||1);
+  if(![1,2,3].includes(format))fail("暂不支持此 Glyphs 格式版本："+format);
+  const names=fileNames(file),family=names.family,declared=gVal(root,"familyName")||gProp(root,"familyNames")||family;
+  if(!family.trim())fail("Glyphs 文件名缺少家族名。");
+  const masters=gItems(root,"fontMaster").map(m=>gParam(m,"Master Name")||gVal(m,"name")||
+    [gVal(m,"weight"),gVal(m,"width"),gVal(m,"custom")].filter(Boolean).join(" ")||"Regular");
+  if(!masters.length||!gKey(root,"glyphs"))fail("不是含母版与字形的单文件 Glyphs 源文件。");
+  const candidates=[];
+  const instances=gItems(root,"instances");
+  instances.forEach((ins,i)=>{
+    if(gVal(ins,"exports")=="0"||gVal(ins,"active")=="0"||["variable","1"].includes(gVal(ins,"type")))return;
+    const style=gVal(ins,"name")||(instances.length===1&&names.style);if(!style)fail("第 "+(i+1)+" 个实例缺少样式名。");
+    candidates.push({i,kind:"instance",family:gProp(ins,"familyNames")||gParam(ins,"familyName")||declared,style,
+      file:gProp(ins,"fileName")||gParam(ins,"fileName"),ps:gProp(ins,"postscriptFontName")||gParam(ins,"postscriptFontName"),
+      weight:weightValue(gParam(ins,"weightClass")??gVal(ins,"weightClass")),width:widthValue(gParam(ins,"widthClass")??gVal(ins,"widthClass")),
+      bold:gVal(ins,"isBold")==="1",italic:gVal(ins,"isItalic")==="1",link:gVal(ins,"linkStyle")||"",
+      mono:gParam(ins,"isFixedPitch")??gParam(root,"isFixedPitch")});
+  });
+  if(!candidates.length)masters.forEach((style,i)=>candidates.push({i,kind:"master",family:declared,style}));
+  for(const c of candidates){
+    // A multi-face document has no single filename that names all of its faces.
+    c.names=candidates.length===1?names:c.file?fileNames(c.file):{family,style:"",base:family+"-"+c.style};
+  }
+  const defaultFace=!instances.length&&masters.length===1;
+  const masterStyle=masters.length===1&&(defaultFace||instances.length===1&&candidates[0].kind==="instance")?names.style:"";
+  if(masterStyle)masters[0]=masterStyle;
+  return {format,family,masters,masterStyle,defaultFace,candidates};
+}
+const glyphTemplateKeys={copyright:["copyrights","copyright",true],trademark:["trademarks","trademark",true],
+  license:["licenses","license",true],url:["licenseURL","licenseURL",false],description:["descriptions","description",true],
+  versionText:["versionString","versionString",false]};
+function sourceFs(o) {
+  const ps=gParams(o,"fsType");if(!ps.length)return undefined;
+  const v=gKey(ps[ps.length-1],"value");
+  if(v?.kind!=="array")fail("源文件的 fsType 不是位编号列表，请先在 Glyphs 中确认。");
+  return v.value.reduce((n,x)=>{const b=Number(x.value);if(!Number.isInteger(b)||b<0||b>15)fail("无效的 fsType 位编号。");return n|(1<<b);},0);
+}
+function writeGlyphs(doc,info,template,models) {
+  const root=doc.root,v3=info.format===3, ins=gItems(root,"instances"), masters=gItems(root,"fontMaster");
+  const owners=[root,...masters,...ins];
+  gSet(root,"familyName",info.family);
+  if(v3)setProp(root,"familyNames",info.family,true,true,false);
+  setParam(root,"familyName",info.family,false);
+  setProp(root,"preferredFamilyNames",info.family,true,true,false);setParam(root,"preferredFamilyName",info.family,false);
+  if(info.masterStyle){
+    if(v3||gKey(masters[0],"name"))gSet(masters[0],"name",info.masterStyle);
+    setParam(masters[0],"Master Name",info.masterStyle,!v3);
+  }
+  for(const [field,[prop,param,local]] of Object.entries(glyphTemplateKeys)){
+    const val=template[field];if(!val)continue;
+    for(const o of owners){
+      if(v3)setProp(o,prop,val,local,true,o===root);
+      if(field==="copyright" && ((o===root&&!v3)||gKey(o,"copyright")))gSet(o,"copyright",val);
+      setParam(o,param,val,!v3&&o===root&&field!=="copyright");
+    }
+  }
+  if(template.date)gSet(root,"date",template.date.toISOString().slice(0,19).replace("T"," ")+" +0000");
+  if(template.version){
+    gSet(root,"versionMajor",template.version[0]);gSet(root,"versionMinor",template.version[1]);
+    for(const o of owners){setParam(o,"versionMajor",template.version[0],false);setParam(o,"versionMinor",template.version[1],false);}
+  }
+  if(embeddingChanged(template)){
+    const base=sourceFs(root)??0;
+    for(const o of owners){
+      const old=sourceFs(o);if(o!==root&&old===undefined)continue;
+      const fs=embedding(old??base,template);
+      setParam(o,"fsType",Array.from({length:16},(_,i)=>i).filter(i=>fs&(1<<i)));
+    }
+  }
+  function faceNames(o,m){
+    function naming(prop,param,val,local=false){
+      if(v3)setProp(o,prop,val,local,true);
+      setParam(o,param,val,!v3||param==="postscriptFullName"||param==="styleMapFamilyName");
+    }
+    if(m.family!==info.family||gProps(o,"familyNames").length||gParams(o,"familyName").length)naming("familyNames","familyName",m.family,true);
+    naming("postscriptFontName","postscriptFontName",m.ps);
+    naming("postscriptFullName","postscriptFullName",m.full);
+    naming("styleMapFamilyNames","styleMapFamilyName",m.group,true);
+    for(const [prop,param,val] of [["preferredFamilyNames","preferredFamilyName",m.family],
+      ["preferredSubfamilyNames","preferredSubfamilyName",m.style],["compatibleFullNames","compatibleFullName",m.full],
+      ["WWSFamilyName","WWSFamilyName",m.wwsFamily],["WWSSubfamilyName","WWSSubfamilyName",m.wwsStyle]]){
+      setProp(o,prop,val,true,true,false);setParam(o,param,val,false);
+    }
+    setProp(o,"postscriptFullNames",m.full,true,true,false);
+    setProp(o,"styleNames",m.style,true,true,false);
+    setParam(o,"fileName",m.full,false);setProp(o,"fileName",m.full,false,false,false);
+  }
+  if(info.defaultFace)faceNames(root,modelFor(info.candidates[0],null));
+  for(const [i,m] of models){
+    const o=ins[i];if(!o)fail("实例编号无效。");
+    gSet(o,"name",m.style);faceNames(o,m);
+    gSet(o,"isBold",m.linkBold?1:0);gSet(o,"isItalic",m.slant!=="Plain"?1:0);
+    gSet(o,"linkStyle",m.linkBase);
+    if(v3){gSet(o,"weightClass",m.weight);gSet(o,"widthClass",m.width);}
+    else {gSet(o,"weightClass",WEIGHTS.find(x=>x[0]===m.weight)?.[1]||"Regular");gSet(o,"widthClass",GLYPHS_WIDTHS[m.width]);}
+    setParam(o,"weightClass",m.weight,!v3);setParam(o,"widthClass",m.width,!v3);
+  }
+  return emitGlyphs(doc);
+}
+
+function tablesOf(font) {return new Map(font.ordered.map(t=>[t.tag,t.data]));}
+function namesOf(font) {
+  const defaults=new Map();
+  for(const r of font.records){
+    const text=decode(r.data,codec(r));if(!text)continue;
+    const rank=r.platform===3&&r.lang===0x409?0:r.platform===0&&r.lang===0?1:r.platform===1&&r.lang===0?2:3;
+    if(!defaults.has(r.id)||defaults.get(r.id).rank>rank)defaults.set(r.id,{text,rank});
+  }
+  return defaults;
+}
+function ttfInfo(font) {
+  const tables=tablesOf(font);if(tables.has("fvar"))fail("可变 TTF 不能作为单一字重写入；请先导出静态实例。");
+  const os=tables.get("OS/2"),post=tables.get("post");
+  if(!os||os.length<64)fail("缺少完整的 OS/2 表，无法读取字重与嵌入设置。");
+  const d=view(os),flags=d.getUint16(62),names=namesOf(font),name=id=>names.get(id)?.text;
+  return {family:name(16)||name(1),typographic:!!name(16),style:name(17)||name(2),ps:name(6),weight:d.getUint16(4)||400,
+    width:d.getUint16(6)||5,slant:(flags&512)?"Oblique":(flags&1)?"Italic":"Plain",
+    mono:post?.length>=16?view(post).getUint32(12)!==0:null,
+    legacy:font.records.some(r=>!codec(r)),fs:d.getUint16(8),osVersion:d.getUint16(0)};
+}
+const textIDs={copyright:0,trademark:7,url:14,license:13,description:10,versionText:5};
+function writeTTF(font,m,template) {
+  const tables=tablesOf(font),tableData=new Map(),edits=new Map(),extra=[],omit=new Set();
+  const names=new Map([[1,m.group],[2,m.legacy],[4,m.full],[6,m.ps],[16,m.family],[17,m.style]]);
+  const values=new Map(names),aliases=new Map([[18,m.full],[21,m.wwsFamily],[22,m.wwsStyle]]);
+  for(const [key,id] of Object.entries(textIDs)){
+    if(template[key])values.set(id,template[key]);
+  }
+  const cache=new Map(),english=new Set(),locales=new Map();
+  for(const r of font.records){
+    const c=codec(r);
+    if(c==="unicode"&&[1,16].includes(r.id))locales.set([r.platform,r.enc,r.lang].join(":"),[r.platform,r.enc,r.lang]);
+    if((!values.has(r.id)&&!aliases.has(r.id))||!c)continue;
+    if(r.platform===3&&r.enc===1&&r.lang===0x409)english.add(r.id);
+    const before=decode(r.data,c),after=values.get(r.id)??aliases.get(r.id);
+    if(before===after)continue;
+    const ck=c+":"+after;if(!cache.has(ck))cache.set(ck,encode(after,c));
+    const b=cache.get(ck);if(b)edits.set(r,b);
+    else if(names.has(r.id)||aliases.has(r.id))omit.add(r); // A stale Mac Roman name would mask its Unicode replacement.
+  }
+  const existing=new Set(font.records.map(r=>[r.platform,r.enc,r.lang,r.id].join(":")));
+  for(const [id,value] of values){
+    if(!cache.has("unicode:"+value))cache.set("unicode:"+value,encode(value,"unicode"));
+    const data=cache.get("unicode:"+value);
+    const targets=[...locales.values()];
+    if(!english.has(id))targets.push([3,1,0x409]);
+    for(const [platform,enc,lang] of targets){const k=[platform,enc,lang,id].join(":");
+      if(existing.has(k))continue;
+      existing.add(k);extra.push({platform,enc,lang,id,data});
+    }
+  }
+  const os=tables.get("OS/2").slice(),head=tables.get("head").slice(),od=view(os),hd=view(head);
+  const v=od.getUint16(0),it=m.slant!=="Plain",ob=m.slant==="Oblique"&&v>=4;
+  od.setUint16(4,m.weight);od.setUint16(6,m.width);
+  if(embeddingChanged(template)){
+    const fs=embedding(od.getUint16(8),template);
+    if(v<2&&(fs&768) && (fs&768)!==(od.getUint16(8)&768))fail("此 TTF 的 OS/2 版本低于 2，不能新增「禁止子集」或「仅位图嵌入」标记。");
+    od.setUint16(8,fs);
+  }
+  const flags=od.getUint16(62);
+  od.setUint16(62,(flags&~(1|32|64|(v>=4?512:0)))|(it?1:0)|(m.linkBold?32:0)|(!it&&!m.linkBold?64:0)|(ob?512:0));
+  hd.setUint16(44,(hd.getUint16(44)&~3)|(m.linkBold?1:0)|(it?2:0));
+  if(template.date)hd.setBigUint64(20,BigInt(Math.floor(template.date.getTime()/1000)+2082844800));
+  if(template.version)hd.setInt32(4,Math.round((template.version[0]+template.version[1]/1000)*65536));
+  if(m.mono!=null&&tables.get("post")?.length>=16){
+    const post=tables.get("post");
+    if(!!view(post).getUint32(12)!==m.mono){const b=post.slice();view(b).setUint32(12,m.mono?1:0);tableData.set("post",b);}
+  }
+  tableData.set("OS/2",os);tableData.set("head",head);
+  return exportFont(font,{edits,extra,tableData,omit});
+}
+const utf8=new TextEncoder(), crcTable=new Uint32Array(256).map((_,i)=>{
+  for(let j=0;j<8;j++)i=i&1?(i>>>1)^0xedb88320:i>>>1;
+  return i>>>0;
+});
+function crc32(data) {
+  let c=0xffffffff;
+  for(let i=0;i<data.length;i++)c=crcTable[(c^data[i])&255]^(c>>>8);
+  return (c^0xffffffff)>>>0;
+}
+class BatchZip {
+  constructor(){this.parts=[];this.central=[];this.pos=0;}
+  add(path,bytes){
+    const name=utf8.encode(path),crc=crc32(bytes),d=new Date();
+    const time=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),day=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
+    if(name.length>65535 || this.pos+bytes.length+name.length+30>=0xffffffff || this.central.length>=65535)fail("批次超出 ZIP 格式限制，请拆成两批。");
+    const header=(central)=>{
+      const base=central?46:30,h=new Uint8Array(base+name.length),v=view(h),off=central?2:0;
+      v.setUint32(0,central?0x02014b50:0x04034b50,true);
+      if(central)v.setUint16(4,20,true);
+      v.setUint16(off+4,20,true);v.setUint16(off+6,0x800,true);v.setUint16(off+10,time,true);v.setUint16(off+12,day,true);
+      v.setUint32(off+14,crc,true);v.setUint32(off+18,bytes.length,true);v.setUint32(off+22,bytes.length,true);v.setUint16(off+26,name.length,true);
+      if(central)v.setUint32(42,this.pos,true);h.set(name,base);return h;
+    };
+    const h=header(false);this.central.push(header(true));this.parts.push(h,new Blob([bytes]));this.pos+=h.length+bytes.length;
+  }
+  finish(){
+    const count=this.central.length,len=this.central.reduce((n,b)=>n+b.length,0),end=new Uint8Array(22),d=view(end);
+    if(this.pos+len>=0xffffffff)fail("ZIP 太大，请拆批。");
+    d.setUint32(0,0x06054b50,true);d.setUint16(8,count,true);d.setUint16(10,count,true);
+    d.setUint32(12,len,true);d.setUint32(16,this.pos,true);
+    return new Blob([...this.parts,...this.central,end],{type:"application/zip"});
+  }
+}
+
+const entries=[];let nextID=0,busy=false,urlOut=null;
+const textFields=Object.keys(glyphTemplateKeys), options=["embed","bitmap","subset"];
+const templateIDs=[...textFields,...options,"date","major","minor"];
+const moreFields=[...$("moreSettings").querySelectorAll("input,textarea,select")];
+const inputText=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
+const elem=(tag,s)=>{const e=document.createElement(tag);if(s!==undefined)e.textContent=s;return e;};
+function templateValues(){
+  const t={};for(const k of [...textFields,...options]){t[k]=$(k).value.trim();checkText(t[k],k);}
+  if(t.url&&!/^https?:\/\/[^\s]+$/i.test(t.url))fail("许可网址请填写完整的 http:// 或 https:// 地址。");
+  for(const k of ["date","major","minor"])if(!$(k).validity.valid)fail("请检查创建日期、主版本号和次版本号的格式或范围。");
+  const a=$("major").value,b=$("minor").value;
+  if(a||b){
+    if(!/^\d+$/.test(a)||!/^\d{1,3}$/.test(b)||+a>32767||+b>999)fail("请同时填写主版本号（0–32767）和次版本号（0–999）。");
+    t.version=[+a,+b];if(!t.versionText)t.versionText="Version "+Number(a)+"."+String(+b).padStart(3,"0");
+  }
+  if($("date").value){
+    t.date=new Date($("date").value);
+    if(!Number.isFinite(t.date.getTime())||t.date.getTime() < -2082844800000)fail("创建时间须在 1904 年或之后。");
+  }
+  return t;
+}
+function allCandidates(){return entries.filter(e=>e.type==="glyphs"&&e.info).flatMap(e=>e.info.candidates);}
+function buildPlan(){
+  const errors=new Set(),fileIssues=new Map(),rows=[],targets=new Map(),used=new Set(),candidates=allCandidates(),paths=new Set();
+  let template={};
+  try{template=templateValues();}catch(e){errors.add(e.message);}
+  for(const e of entries){
+    const key=e.file.name.normalize("NFC").toLowerCase();
+    if(paths.has(key)){fileIssues.set(e.id,"输出文件重名");errors.add("输出文件重名："+e.file.name+"。请移除重复项或重命名后再添加。");}
+    paths.add(key);
+    if(e.error){fileIssues.set(e.id,e.error);errors.add(e.file.name+"："+e.error);}
+    if(e.type==="glyphs"&&e.info)targets.set(e.id,new Map());
+  }
+  const addRow=(e,c,m,pending="")=>{
+    const row={entry:e,c,m,pending,issues:[]};rows.push(row);
+    const label=e?.file.name||c.owner.file.name+" / "+c.style;
+    if(pending)row.issues.push(pending);
+    if(!validPS(m.ps))row.issues.push("无法根据该文件名生成有效的 PostScript 名，请检查文件名。");
+    if(!m.family.trim()||!m.style.trim())row.issues.push("缺少家族或样式名。");
+    if(!Number.isInteger(m.weight)||m.weight<1||m.weight>1000||!Number.isInteger(m.width)||m.width<1||m.width>9)row.issues.push("字重或宽度超出范围，请选择正确实例。");
+    try {for(const [k,v] of Object.entries({家族:m.family,样式:m.style,完整名:m.full,分组:m.group}))checkText(v,k);}
+    catch(err){row.issues.push(err.message);}
+    if(c&&e&&used.has(c.uid))row.issues.push("同一来源实例/母版已被另一份 TTF 选用。");
+    if(c){used.add(c.uid);if(c.kind==="instance")targets.get(c.owner.id).set(c.i,m);}
+    for(const msg of row.issues)errors.add(label+"："+msg);
+    return row;
+  };
+  for(const e of entries.filter(e=>e.type==="ttf"&&e.info)){
+    let c,pending="";
+    if(e.choice==="only"){}
+    else if(e.choice){c=candidates.find(v=>v.uid===e.choice);if(!c)pending="所选来源已移除，请重新配对。";}
+    else if(candidates.length){
+      const matches=rankedMatch(e,candidates);
+      if(matches.length===1)c=matches[0];
+      else pending=matches.length?"匹配到多个来源，请选择具体实例。":"没有唯一匹配，请选择来源或「只用 TTF」。";
+    }
+    const m=modelFor(c,e);
+    addRow(e,c,m,pending);
+  }
+  for(const c of candidates)if((c.kind==="instance"||c.owner.info.defaultFace)&&!used.has(c.uid))addRow(null,c,modelFor(c,null));
+  const seen=new Map();
+  for(const row of rows){
+    if(!row.m.ps||row.pending)continue;
+    const key=row.m.ps.toLowerCase(),prev=seen.get(key);
+    if(prev){const msg="PostScript 名重名："+row.m.ps+"。请核对配对；若为不同字样，请区分文件名或源文件中的实例导出名。";
+      errors.add(msg);prev.issues.push(msg);row.issues.push(msg);}
+    else seen.set(key,row);
+  }
+  return {rows,errors:[...errors],fileIssues,template,targets};
+}
+function invalidate(){
+  if(urlOut){URL.revokeObjectURL(urlOut);urlOut=null;}
+  $("download").hidden=true;$("download").removeAttribute("href");$("done").textContent="";
+}
+function status(plan){
+  const gs=entries.filter(e=>e.type==="glyphs"&&e.info).length,tt=entries.filter(e=>e.type==="ttf"&&e.info).length;
+  const invalid=entries.length-gs-tt;
+  $("summary").textContent=entries.length?[gs&&`${gs} 份 Glyphs`,tt&&`${tt} 份 TTF`,invalid&&`${invalid} 份无效`].filter(Boolean).join(" · "):".glyphs 和 .ttf，可多选";
+  const more=moreFields.filter(f=>f.value.trim()||f.validity.badInput).length;
+  $("moreState").textContent=more?`已填写 ${more} 项`:"许可、日期与描述等";
+  const pending=plan.rows.filter(r=>r.issues.length).length;
+  $("previewState").textContent=pending?`${pending} 项待确认`:`${plan.rows.length} 项`;
+  $("previewState").classList.toggle("warning",pending>0);
+  const [first,...others]=plan.errors;
+  $("issues").hidden=!first;$("problems").textContent=first||"";
+  $("otherIssues").hidden=!others.length;if(!others.length)$("otherIssues").open=false;
+  $("otherCount").textContent=`另有 ${others.length} 项需处理`;$("otherMessages").textContent=others.join("\n");
+  $("clear").hidden=!entries.length&&!templateIDs.some(id=>$(id).value||$(id).validity.badInput);
+  $("export").disabled=busy||!entries.length||!!plan.errors.length;
+  $("controls").disabled=busy;
+}
+const expanded=new Set();
+function render(){
+  const plan=buildPlan(),candidates=allCandidates(),list=$("inventory"),out=$("rows");
+  const needsReview=plan.rows.filter(r=>r.issues.length);
+  $("fileList").hidden=!entries.length;
+  if(!entries.length)$("fileList").open=false;else if(plan.fileIssues.size)$("fileList").open=true;
+  $("namePreview").hidden=!plan.rows.length;
+  if(!plan.rows.length)$("namePreview").open=false;else if(needsReview.length)$("namePreview").open=true;
+  list.replaceChildren();out.replaceChildren();
+  for(const e of entries){
+    const row=elem("div"),name=elem("span",e.file.name),remove=elem("button","移除");
+    row.className="file row";remove.className="lite";remove.type="button";remove.setAttribute("aria-label","移除 "+e.file.name);
+    remove.onclick=()=>{entries.splice(entries.indexOf(e),1);invalidate();render();};
+    const issue=plan.fileIssues.get(e.id);
+    const meta=issue?" · "+issue:e.type==="glyphs"?" · "+e.info.family+" · 母版："+e.info.masters.join(" / "):e.info.legacy?" · 含不支持的旧编码，该部分保留原文":"";
+    name.append(elem("small",meta));if(issue)name.className="error";row.append(name,remove);list.append(row);
+  }
+  for(const row of [...needsReview,...plan.rows.filter(r=>!r.issues.length)]){
+    const {entry:e,c,m}=row, key=e?"f"+e.id:"s"+c.uid;
+    const detail=elem("details");detail.className="preview";detail.open=expanded.has(key)||row===needsReview[0];
+    detail.ontoggle=()=>{if(detail.open)expanded.add(key);else expanded.delete(key);};
+    const title=elem("summary"), fname=e?e.file.name:c.owner.file.name+" / "+m.style;
+    title.append(elem("strong",fname),elem("small",`${m.family} · ${m.style} · 字重 ${m.weight} · ${row.issues.length?"待确认":c?(e?"已配对":"仅源文件"):"仅 TTF"}`));
+    if(row.issues.length)title.className="warning";detail.append(title);
+    const dl=elem("dl");
+    const attrs=[["名称来源",e?e.file.name:c.names.base+"（源文件或实例导出名）"],
+      ...(e&&c?[["已配对",c.owner.file.name+" / "+(c.kind==="master"?"母版":"实例")+" "+c.style]]:[]),
+      ["家族 / 样式",m.family+" / "+m.style],["完整名称",m.full],["PostScript 名称",m.ps],["字重 / 宽度",m.weight+" / "+m.width+" "+(WIDTHS[m.width-1]?.[1]||"")],
+      ["倾斜 / 等宽",m.slant+" / "+(m.mono==null?"未指定":m.mono?"等宽":"非等宽")],["其他样式",m.other||"—"],
+      ["样式组",m.group+" / "+m.legacy],["源文件母版",c?c.owner.info.masters.join(" / "):"—"]];
+    for(const [k,v] of attrs)dl.append(elem("dt",k),elem("dd",v));detail.append(dl);
+    if(e&&candidates.length){
+      const label=elem("label","来源配对"),select=elem("select");
+      for(const [k,v] of [["","自动匹配"],["only","只用 TTF，不关联源文件"],...candidates.map(x=>[x.uid,x.owner.file.name+" · "+x.style+"（"+(x.kind==="master"?"母版":"实例")+" "+(x.i+1)+"）"])]){
+        const opt=elem("option",v);opt.value=k;select.append(opt);
+      }
+      select.value=e.choice||"";select.onchange=()=>{e.choice=select.value;invalidate();render();};
+      label.append(select);detail.append(label);
+    }
+    if(row.issues.length){const msg=elem("small",row.issues.join(" "));msg.className="error";detail.append(msg);}
+    out.append(detail);
+  }
+  status(plan);
+}
+async function addFiles(files){
+  if(busy||!files.length)return;
+  busy=true;invalidate();$("controls").disabled=true;
+  try{
+    for(const file of files){
+      $("io").textContent="正在读取："+file.name;
+      const e={file,id:++nextID,type:file.name.split(".").pop().toLowerCase()};
+      try{
+        if(!["glyphs","ttf"].includes(e.type))fail("仅接受 .glyphs 或静态 .ttf 文件。");
+        if(/[\\/\x00-\x1f]/.test(file.name))fail("文件名不能包含控制符或路径分隔符。");
+        if(file.size>MAX_FILE)fail("超过单文件 128 MiB 限制。");
+        const b=new Uint8Array(await file.arrayBuffer());
+        e.info=e.type==="ttf"?ttfInfo(readFont(b)):sourceInfo(parseGlyphs(inputText.decode(b)),file.name);
+        if(e.type==="glyphs")for(const c of e.info.candidates){c.owner=e;c.uid=[e.id,c.kind,c.i].join(":");}
+      }catch(err){e.error=err.message;}
+      entries.push(e);
+    }
+  }finally{busy=false;$("io").textContent="";render();}
+}
+async function makeZip(plan,onProgress=()=>{}){
+  if(plan.errors.length)fail(plan.errors[0]);const zip=new BatchZip();
+  const byEntry=new Map(plan.rows.filter(r=>r.entry).map(r=>[r.entry.id,r.m]));
+  for(const [i,e] of entries.entries()){
+    onProgress(`${i+1} / ${entries.length} · ${e.file.name}`);
+    try{
+      const data=new Uint8Array(await e.file.arrayBuffer());
+      if(e.type==="ttf")zip.add("TTF/"+e.file.name,writeTTF(readFont(data),byEntry.get(e.id),plan.template));
+      else zip.add("Glyphs/"+e.file.name,utf8.encode(writeGlyphs(parseGlyphs(inputText.decode(data)),e.info,plan.template,plan.targets.get(e.id))));
+    }catch(err){fail(e.file.name+"："+err.message);}
+  }
+  return zip.finish();
+}
+$("add").onclick=()=>$("files").click();$("files").onchange=e=>{const files=Array.from(e.target.files);e.target.value="";addFiles(files);};
+for(const name of ["dragover","drop"])window.addEventListener(name,e=>e.preventDefault());
+$("drop").ondragover=e=>{e.preventDefault();if(!busy)$("drop").classList.add("over");};
+$("drop").ondragleave=()=>$("drop").classList.remove("over");
+$("drop").ondrop=e=>{e.preventDefault();$("drop").classList.remove("over");addFiles(Array.from(e.dataTransfer.files));};
+for(const k of templateIDs)$(k).oninput=()=>{invalidate();status(buildPlan());};
+$("clear").onclick=()=>{
+  if((entries.length||templateIDs.some(id=>$(id).value))&&!confirm("清空本页的文件列表和本批模板？原文件不会改变。"))return;
+  entries.length=0;expanded.clear();$("moreSettings").open=false;for(const id of templateIDs)$(id).value="";invalidate();render();
+};
+$("export").onclick=async()=>{
+  if(busy)return;const plan=buildPlan();if(!entries.length||plan.errors.length){status(plan);return;}
+  invalidate();busy=true;status(plan);
+  try{
+    const blob=await makeZip(plan,s=>{$("done").textContent="正在打包 "+s;});
+    const a=$("download");urlOut=URL.createObjectURL(blob);a.href=urlOut;
+    a.download="字录-字体批次-"+new Date().toISOString().slice(0,10)+".zip";a.hidden=false;
+    $("done").textContent="已生成 "+entries.length+" 个文件。如果下载没有开始，请点下方链接。";a.click();
+  }catch(err){$("done").textContent="导出失败，未生成部分结果："+err.message;}
+  finally{busy=false;status(plan);}
+};
+render();
+
+</script></body></html>
